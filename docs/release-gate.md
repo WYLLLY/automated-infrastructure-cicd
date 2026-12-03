@@ -1,0 +1,43 @@
+# M2 · Build once, verify, scan and load
+
+Run on a disposable container host as in the [M1 runbook](local-lab.md).
+Select only a canonical local Unix socket to an isolated Linux Docker Engine
+28+ and its corresponding native platform: `linux/amd64` or `linux/arm64`.
+No ports or deployment credentials are used by this gate.
+
+```bash
+export P11_SOCKET="unix://${XDG_RUNTIME_DIR}/docker.sock"
+python3 scripts/install_trivy.py "$HOME/.local/state/p11-tools"
+python3 scripts/ci_gate.py --platform linux/amd64 --docker-socket "$P11_SOCKET" \
+  --trivy "$HOME/.local/state/p11-tools/trivy" --out "$PWD/artifacts/m2-first-run"
+```
+
+The runner validates Compose for all three environments without starting them,
+runs the tests, builds the single native-platform application from committed
+source, and saves an archive. The manifest distinguishes the SHA-256 of archive
+bytes from the Docker image ID, which is the SHA-256 of its embedded config.
+The manifest is not a registry manifest digest or a signature. A matching
+manifest and archive are integrity evidence, not proof of authenticity if
+someone can replace both files. Use local trusted artifacts only.
+
+The gate checks that the saved archive, its embedded config, image platform and
+tag all match before reloading a private verified copy. It validates image
+identity again after loading. It removes the gate's tagged build output first
+so the reload is exercised, then starts the precise image by immutable ID and
+checks HTTP liveness inside a container with no external network, no host port,
+and no writable root filesystem. This tests that image's real server startup,
+not database/Redis readiness; the separate M1 suite tests the complete path.
+
+The checksum-pinned Trivy executable scans the exact archive for OS and Python
+dependency vulnerabilities. It must fetch and positively verify a current
+database; missing, stale or incomplete evidence fails the gate. Fixable
+HIGH/CRITICAL findings block it. Unfixed HIGH/CRITICAL findings are listed as
+residual risk, not ignored or presented as a vulnerability-free verdict. Only
+the sanitized summary is retained. The scan does not run exploit code, inspect
+unrelated files, or export secret values. Installation and database refresh
+require ordinary download access, not a hosted account or deployment.
+
+`.github/workflows/quality.yml` is an inert CI specification until publication
+is authorized; it invokes this same gate without deployment rights or access to
+the lab. No hosted run, cloud deployment, signing, or public artifact is
+claimed. M3 will handle verified promotion and rollback as a separate milestone.
