@@ -46,3 +46,21 @@ class Promotion:
             except Exception as rollback:
                 raise DeploymentFailure("rollback failed; pending state retained") from rollback
             raise DeploymentFailure("new readiness failed; prior release restored") from failure
+
+
+def confirm_event_sequence(events, failed_tag, restored_tag):
+    """Require the scoped API replacement and rollback, in that exact order."""
+    started = [
+        x["Actor"]["Attributes"] for x in events if x["Action"] == "start"
+    ]
+    failed = next((
+        i for i, item in enumerate(started)
+        if item.get("com.docker.compose.service") == "api" and item.get("image") == failed_tag
+    ), None)
+    if failed is None or not any(
+        item.get("com.docker.compose.service") == "api" and item.get("image") == restored_tag
+        for item in started[failed + 1:]
+    ):
+        raise ValueError("the live stream did not prove API candidate start followed by prior start")
+    if any(item.get("com.docker.compose.service") in {"db", "redis", "migrate"} for item in started):
+        raise ValueError("a data process or migration started while promoting")

@@ -125,7 +125,7 @@ class Target:
         volume = self.lab.target.database_volume
         if not any(m.get("Name") == volume and m["Destination"] == "/var/lib/postgresql/data" for m in db["Mounts"]):
             raise DeploymentFailure("existing PostgreSQL volume does not match the controlled target")
-        return db["Id"], redis["Id"], volume
+        return db["Id"], db["State"]["StartedAt"], redis["Id"], redis["State"]["StartedAt"], volume
 
     def smoke(self):
         deadline = time.monotonic() + 8

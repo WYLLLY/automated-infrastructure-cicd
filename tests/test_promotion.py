@@ -87,3 +87,16 @@ class PromotionContract(unittest.TestCase):
                 with self.assertRaisesRegex(DeploymentFailure, "operation already holds"):
                     with lock(path):
                         self.fail("overlapping operations should not enter")
+
+    def test_scoped_live_events_require_failed_then_restored_and_no_data_start(self):
+        from scripts.promotion import confirm_event_sequence
+
+        def start(image, service="api"):
+            return {"Action": "start", "Actor": {"Attributes": {
+                "image": image, "com.docker.compose.service": service,
+            }}}
+
+        confirm_event_sequence([start("old"), start("bad"), start("old")], "bad", "old")
+        for trail in ([start("old"), start("bad")], [start("bad"), start("db", "db"), start("old")]):
+            with self.assertRaises(ValueError):
+                confirm_event_sequence(trail, "bad", "old")

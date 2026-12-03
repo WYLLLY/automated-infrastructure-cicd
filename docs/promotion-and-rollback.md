@@ -70,6 +70,9 @@ python3 scripts/verify_m3.py --platform linux/arm64 --docker-socket "$P11_SOCKET
 The drill builds and scans one good release and one separate synthetic release.
 The latter is healthy in staging but deliberately returns 503 in prod-sim.
 The runner observes the attempted replacement and restored old app via scoped
-Docker events, verifies no database/broker/migration service restarted, and
-reads the pre-promotion reserved order after rollback. It never uses an AWS
+Docker start events streamed during replacement (the daemon's finite
+historical buffer can drop earlier events), samples the expected HTTP 503
+from the actual candidate, and verifies unchanged database/broker IDs and
+start times. No migration starts; the pre-promotion reserved order is read
+after rollback. It never uses an AWS
 account, unrelated Docker environment or network target.
