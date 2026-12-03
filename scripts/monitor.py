@@ -26,14 +26,14 @@ def operations_topology(target, item):
     if metadata(inspected.stdout)[0]["Internal"] is not True:
         raise DeploymentFailure("expected the private OpenTofu staging operations network")
     for service in OPS:
-        container = target.container(item, service)
+        container = target.container(item, service, monitoring=True)
         if (
             container["State"]["Running"] is not True
             or set(container["NetworkSettings"]["Networks"]) != {network}
             or container["HostConfig"]["PortBindings"]
         ):
             raise DeploymentFailure(f"{service} is stopped or not confined to the operations network")
-    api = target.container(item, "api")
+    api = target.container(item, "api", monitoring=True)
     if set(api["NetworkSettings"]["Networks"]) != {network, scope.back, scope.edge}:
         raise DeploymentFailure("staging API is not attached to the expected operations network")
 

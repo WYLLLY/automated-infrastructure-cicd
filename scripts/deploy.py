@@ -118,8 +118,9 @@ class Target:
             "--env-file", "/dev/null", *files, *args,
         ], env=env, **options)
 
-    def container(self, item, service):
-        result = self.compose(item, "ps", "--all", "--quiet", service, capture_output=True, timeout=15)
+    def container(self, item, service, *, monitoring=None):
+        result = self.compose(item, "ps", "--all", "--quiet", service, monitoring=monitoring,
+                              capture_output=True, timeout=15)
         ids = result.stdout.decode().split()
         if len(ids) != 1:
             raise DeploymentFailure(f"expected exactly one managed {service} container")

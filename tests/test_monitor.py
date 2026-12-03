@@ -55,3 +55,25 @@ class MonitoringContract(unittest.TestCase):
                 enable(target)
             self.assertTrue(target.compose.called)
             self.assertTrue((path / "monitoring-enabled.json").is_file())
+
+    def test_initial_topology_inspection_explicitly_selects_ops_before_marker(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts.monitor import OPS, operations_topology
+
+        scope = SimpleNamespace(project="p11-test-staging", back="back", edge="edge")
+        target = Mock()
+        target.lab.target = scope
+        target.docker.call.return_value.stdout = b'[{"Internal":true}]'
+
+        def container(_item, service, *, monitoring=False):
+            self.assertTrue(monitoring, "the ops overlay must be selected without a state marker")
+            networks = {scope.project + "-ops": {}}
+            if service == "api":
+                networks.update(back={}, edge={})
+            return {"State": {"Running": True}, "HostConfig": {"PortBindings": {}},
+                    "NetworkSettings": {"Networks": networks}}
+
+        target.container.side_effect = container
+        operations_topology(target, object())
+        self.assertEqual(target.container.call_count, len(OPS) + 1)
