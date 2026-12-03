@@ -9,7 +9,11 @@
     - name: Require a managed environment in this exact checkout
       ansible.builtin.assert:
         that:
-          - runtime_dir in [checkout + '/.lab/dev', checkout + '/.lab/staging', checkout + '/.lab/prod-sim']
+          - runtime_dir in allowed_paths
+      vars:
+        roots: [".lab", ".lab/m1-check"]
+        names: [dev, staging, prod-sim]
+        allowed_paths: "{{ roots | product(names) | map('join', '/') | map('regex_replace', '^', checkout + '/') | list }}"
 
     - name: Inspect input directory without following links
       ansible.builtin.stat:

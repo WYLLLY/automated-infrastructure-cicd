@@ -157,6 +157,16 @@ def main():
         require_deploy(deploy(args, "promote", good_gate, good_item.archive_sha256))
         prior = prod.current()
         old_data = prod.data_fingerprint(good_item)
+        for environment in ("staging", "prod-sim"):
+            for action in ("up", "down"):
+                legacy = subprocess.run(
+                    [sys.executable, "scripts/lab.py", environment, action, "--docker-socket", host],
+                    cwd=CHECKOUT, capture_output=True, text=True, timeout=10,
+                )
+                assert legacy.returncode and "legacy lifecycle is unmanaged dev only" in legacy.stderr
+        assert prod.data_fingerprint(good_item) == old_data
+        prod.verify_current(prior)
+        print("Legacy staging and prod-sim up/down refused with running managed release unchanged.")
         code, written = response(
             prod_lab.target, "POST", "/orders",
             body=json.dumps({"sku": "demo-widget", "quantity": 1}),
@@ -180,7 +190,7 @@ def main():
         failed = []
         for lab in reversed(cleanups):
             try:
-                lab.down()
+                lab.teardown_test_stack()
                 if (lab.target.state_dir / "infra.tfstate").is_file():
                     lab.tofu("destroy", "-input=false", "-auto-approve", timeout=90)
             except (OSError, ValueError, subprocess.SubprocessError):

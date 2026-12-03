@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from backup import evidence, session
 from backup_archive import manifest_at
 from deploy import Target
 from lab import Deployment, LocalLab, local_socket
@@ -24,7 +25,7 @@ RPO_SECONDS = 60
 RTO_SECONDS = 120
 
 
-def order(target, quantity):
+def order(target, quantity, expected="RESERVED"):
     status, created = response(
         target.target, "POST", "/orders",
         body=json.dumps({"sku": "demo-widget", "quantity": quantity}),
@@ -36,7 +37,7 @@ def order(target, quantity):
         raise RuntimeError("expected the synthetic order to be accepted")
     path = "/orders/" + created["id"]
     wait_for(lambda: response(target.target, "GET", path)[1].get("state"),
-             "RESERVED", "a terminal reservation")
+             expected, f"order state {expected}")
     return path
 
 
@@ -90,10 +91,25 @@ def main():
         fingerprint = staging_target.data_fingerprint(release)
         pre = order(staging, 1)
         archive = args.work / "backup"
-        run_cli("scripts/backup.py", "backup", "--archive", str(archive), *cmd, check=True)
+        frozen = []
+        try:
+            # Positive pre-snapshot WAITING fixture via normal API on this
+            # stage only. Prevent delivery deterministically just for export.
+            for service in ("relay", "worker"):
+                cid = staging_target.container(release, service)["Id"]
+                docker.call("pause", cid, timeout=10)
+                frozen.append(cid)
+            waiting = order(staging, 2, "WAITING")
+            run_cli("scripts/backup.py", "backup", "--archive", str(archive), *cmd, check=True)
+        finally:
+            for cid in reversed(frozen):
+                docker.call("unpause", cid, timeout=10)
         info = manifest_at(archive)
-        assert all(info["evidence"]["tables"][name]["count"] == 1 for name in info["evidence"]["tables"])
-        post = order(staging, 2)
+        counts = {name: result["count"] for name, result in info["evidence"]["tables"].items()}
+        assert counts == {"inventory": 1, "orders": 2, "outbox": 2, "reservations": 1,
+                          "processed_events": 1, "idempotency_keys": 2}
+        wait_for(lambda: response(staging.target, "GET", waiting)[1].get("state"), "RESERVED", "source replay")
+        post = order(staging, 3)
 
         # Both malformed SHA approval and a realistic one-byte corruption must
         # refuse before any target DB container or volume is created.
@@ -129,6 +145,12 @@ def main():
         restored, historic = response(dev.target, "GET", pre)
         assert restored == 200 and historic["state"] == "RESERVED" and historic["quantity"] == 1
         assert response(dev.target, "GET", post)[0] == 404
+        wait_for(lambda: response(dev.target, "GET", waiting)[1].get("state"), "RESERVED", "restored waiting event")
+        with session(docker, dev_target.container(release, "db")["Id"]) as process:
+            finished = evidence(process)
+            assert all(finished["tables"][name]["count"] == 2 for name in (
+                "orders", "outbox", "reservations", "processed_events", "idempotency_keys",
+            ))
         rto = time.monotonic() - started
         assert 0 <= rpo_lower <= rpo_upper <= RPO_SECONDS
         assert 0 < rto <= RTO_SECONDS
@@ -137,18 +159,25 @@ def main():
         assert dev_data[-1] == dev.target.database_volume and dev_data[-1] != fingerprint[-1]
         assert response(staging.target, "GET", pre)[0] == 200
         code, current_post = response(staging.target, "GET", post)
-        assert code == 200 and current_post["state"] == "RESERVED" and current_post["quantity"] == 2
+        assert code == 200 and current_post["state"] == "RESERVED" and current_post["quantity"] == 3
         assert staging_target.data_fingerprint(release) == fingerprint
-        order(dev, 3)
+        for action in ("up", "down"):
+            legacy = run_cli("scripts/lab.py", "dev", action, "--docker-socket", host,
+                             capture_output=True, text=True, timeout=10)
+            assert legacy.returncode and "legacy lifecycle refuses an active" in legacy.stderr
+            assert dev_target.data_fingerprint(release) == dev_data
+        dev_target.verify_current(active)
+        order(dev, 4)
         print("Checksum/approval refused before target provisioning; restored six exact table proofs and verified all invariants.")
         print("Source staging volume/containers preserved; dev read pre-snapshot row, excluded later row, and accepted a new order.")
+        print("A pre-snapshot WAITING event was republished to empty dev Redis and reserved exactly once; guarded legacy dev up/down left restore unchanged.")
         print(f"Observed drill RPO window {rpo_lower:.3f}–{rpo_upper:.3f}s (target <= {RPO_SECONDS}s); "
               f"RTO {rto:.2f}s (target <= {RTO_SECONDS}s).")
     finally:
         failures = []
         for lab in (dev, staging):
             try:
-                lab.down()
+                lab.teardown_test_stack()
                 if (lab.target.state_dir / "infra.tfstate").is_file():
                     lab.tofu("destroy", "-input=false", "-auto-approve", timeout=90)
             except (OSError, ValueError, subprocess.SubprocessError):

@@ -58,3 +58,44 @@ class LabContract(unittest.TestCase):
             alias.symlink_to(path)
             with self.assertRaises(ValueError):
                 read_or_create_secret(alias)
+
+    def test_legacy_lifecycle_refuses_before_any_external_operation(self):
+        from unittest.mock import Mock
+        from scripts.lab import LocalLab
+
+        with tempfile.TemporaryDirectory() as location:
+            root = Path(location).resolve()
+            for name in ("staging", "prod-sim", "dev"):
+                for marker in ("active-release.json", "pending-release.json", "monitoring-enabled.json"):
+                    target = Deployment(root, name)
+                    target.state_dir.mkdir(parents=True, exist_ok=True)
+                    path = target.state_dir / marker
+                    path.symlink_to(target.state_dir / "absent") if marker == "pending-release.json" else path.touch()
+                    try:
+                        lab = object.__new__(LocalLab)
+                        lab.target = target
+                        lab.check_engine = Mock(side_effect=AssertionError("must fail before Docker"))
+                        for method in (lab.up, lab.down):
+                            with self.subTest(environment=name, marker=marker, action=method.__name__):
+                                with self.assertRaises(ValueError):
+                                    method()
+                                lab.check_engine.assert_not_called()
+                    finally:
+                        path.unlink()
+
+    def test_constructor_does_not_replace_shared_tofu_config(self):
+        from unittest.mock import patch
+        from scripts.lab import LocalLab
+
+        with tempfile.TemporaryDirectory() as location:
+            root = Path(location).resolve()
+            checkout = root / "checkout"
+            checkout.mkdir()
+            target = Deployment(checkout, "dev")
+            with patch("scripts.lab.Path.home", return_value=root / "fake-home"):
+                LocalLab(target)
+                config = target.state_dir / "tofu.tfrc"
+                self.assertFalse(config.exists())
+                config.write_text("unchanged")
+                LocalLab(target)
+                self.assertEqual(config.read_text(), "unchanged")

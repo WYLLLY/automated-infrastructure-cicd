@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from lab import Deployment, LocalLab, PORTS, local_socket
+from lab import CHECK_PORTS, Deployment, LocalLab, PORTS, local_socket
 
 
 def response(target, method, path, body=None, headers=None, *, decode=True):
@@ -124,7 +124,7 @@ def main():
     args = parser.parse_args()
     if not __debug__:
         parser.error("verification requires assertions; do not use optimized mode")
-    for port in PORTS.values():
+    for port in CHECK_PORTS.values():
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", port))
     os.umask(0o077)
@@ -132,7 +132,7 @@ def main():
     if (root / ".lab").exists():
         parser.error("use a fresh checkout with no .lab; this test removes its own volumes")
     host = local_socket(args.docker_socket)
-    labs = [LocalLab(Deployment(root, name), host, args.provider_mirror) for name in PORTS]
+    labs = [LocalLab(Deployment(root, name, namespace="m1-check"), host, args.provider_mirror) for name in PORTS]
     active = []
     inventory = []
     try:

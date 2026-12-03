@@ -187,7 +187,7 @@ def main():
             print("Existing marker with stopped local sink was reconciled; app and data unchanged.")
             drill(target, target.verify_current(active))
     finally:
-        lab.down()
+        lab.teardown_test_stack()
         if (lab.target.state_dir / "infra.tfstate").is_file():
             lab.tofu("destroy", "-input=false", "-auto-approve", timeout=90)
 

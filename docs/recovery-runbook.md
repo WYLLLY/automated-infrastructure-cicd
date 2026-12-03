@@ -56,9 +56,11 @@ retains a pending journal and fails closed; inspect that dev project before
 retrying. Do not clear the journal by deleting a non-disposable volume. Checksums
 detect corruption, not authenticity if someone can also replace the manifest.
 `pg_restore` trusts the supplied dump's SQL; restore only locally produced
-trusted synthetic archives. The matching app gate must still have recent scan
-evidence. Restoring arbitrary older environments, version upgrades, and WAL/PITR
-are outside this milestone.
+trusted synthetic archives. The matching app gate must still have recent scan evidence. For an older
+backup, the exact recorded image archive may need to be rescanned and pass
+startup again before it can be used. Rebuilding with the same tag is not a
+substitute for the same archive. The CLI does not automate re-certification of
+historical artifacts, arbitrary older environments, version upgrades or WAL/PITR.
 
 ## Rehearse and measure
 
@@ -69,11 +71,13 @@ python3 scripts/verify_m5.py --platform linux/arm64 --docker-socket "$P11_SOCKET
   --trivy "$HOME/.local/state/p11-tools/trivy" --work "$HOME/.local/state/p11-m5-drill"
 ```
 
-The rehearsal writes a reserved order, exports a snapshot, then writes a second
-order to staging. It first proves a one-byte-corrupt copy and a wrong approval
+The rehearsal writes a reserved order and accepts a second WAITING order with
+only its own relay and worker temporarily paused, exports the snapshot, restores
+those stage workers, then writes a third order to staging. It first proves a one-byte-corrupt copy and a wrong approval
 cannot create a dev container/volume. Correct restore must contain the first
-order, omit the later one, support a new dev order, and leave the original
-two staging writes and data identities unchanged. Only the drill's disposable
+order, replay the WAITING outbox event from empty dev Redis exactly once,
+omit the later order, support a new dev order, and leave the source writes
+and data identities unchanged. Only the drill's disposable
 resources are removed by cleanup.
 
 Local targets: **RPO upper bound ≤ 60 seconds; RTO ≤ 120 seconds**. The RPO

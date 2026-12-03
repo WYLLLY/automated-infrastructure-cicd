@@ -17,6 +17,8 @@ from hashlib import sha256
 from pathlib import Path
 
 PORTS = {"dev": 18111, "staging": 18112, "prod-sim": 18113}
+CHECK_PORTS = {"dev": 18121, "staging": 18122, "prod-sim": 18123}
+MANAGED_MARKERS = ("active-release.json", "pending-release.json", "monitoring-enabled.json")
 PASSTHROUGH = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "XDG_RUNTIME_DIR"}
 
 
@@ -24,11 +26,14 @@ PASSTHROUGH = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "XDG_RUNTIME_
 class Deployment:
     root: Path
     name: str
+    namespace: str = "managed"
     bind = "127.0.0.1"
 
     def __post_init__(self):
         if self.name not in PORTS:
             raise ValueError(f"expected one of {', '.join(PORTS)}")
+        if self.namespace not in {"managed", "m1-check"}:
+            raise ValueError("unexpected lab namespace")
 
     @property
     def scope(self):
@@ -36,15 +41,17 @@ class Deployment:
 
     @property
     def project(self):
-        return f"p11-{self.scope}-{self.name}"
+        prefix = "p11" if self.namespace == "managed" else "p11-m1-check"
+        return f"{prefix}-{self.scope}-{self.name}"
 
     @property
     def port(self):
-        return PORTS[self.name]
+        return (PORTS if self.namespace == "managed" else CHECK_PORTS)[self.name]
 
     @property
     def state_dir(self):
-        return self.root / ".lab" / self.name
+        base = self.root / ".lab"
+        return (base if self.namespace == "managed" else base / "m1-check") / self.name
 
     @property
     def back(self):
@@ -60,7 +67,8 @@ class Deployment:
 
     @property
     def key_dir(self):
-        return Path.home() / ".local" / "state" / "project11-lab" / self.scope / self.name
+        base = Path.home() / ".local" / "state" / "project11-lab" / self.scope
+        return (base if self.namespace == "managed" else base / "m1-check") / self.name
 
 
 def clean_runtime_env(env):
@@ -142,21 +150,12 @@ class LocalLab:
         )
         if docker_host:
             self.tofu_env["TF_VAR_docker_host"] = docker_host
-        config = target.state_dir / "tofu.tfrc"
-        with tempfile.TemporaryDirectory(dir=config.parent) as temp, (Path(temp) / "config").open("w") as staging:
-            if provider_mirror is not None:
-                mirror = Path(provider_mirror)
-                if mirror.resolve() != mirror or not mirror.is_dir():
-                    raise ValueError("provider mirror must be a canonical local directory")
-                staging.write(
-                    "provider_installation {\n  filesystem_mirror { path = "
-                    + json.dumps(str(mirror))
-                    + " }\n}\n"
-                )
-            staging.flush()
-            # Replace a file/symlink without following it.
-            os.replace(staging.name, config)
-        self.tofu_env["TF_CLI_CONFIG_FILE"] = str(config)
+        self.provider_mirror = None
+        if provider_mirror is not None:
+            mirror = Path(provider_mirror)
+            if mirror.resolve() != mirror or not mirror.is_dir():
+                raise ValueError("provider mirror must be a canonical local directory")
+            self.provider_mirror = mirror
 
     def invoke(self, command, *, env=None, **options):
         return subprocess.run(
@@ -196,9 +195,29 @@ class LocalLab:
             raise ValueError("use Docker Engine 28+ on a dedicated Linux Docker daemon")
 
     def tofu(self, *args, **options):
-        return self.invoke(["tofu", "-chdir=infra/tofu", *args], env=self.tofu_env, **options)
+        # Per-invocation file: read-only callers and concurrent constructors
+        # cannot replace an active locked OpenTofu configuration.
+        with tempfile.TemporaryDirectory(dir=self.target.state_dir) as directory:
+            config = Path(directory) / "tofu.tfrc"
+            configuration = ""
+            if self.provider_mirror is not None:
+                configuration = (
+                    "provider_installation {\n  filesystem_mirror { path = "
+                    + json.dumps(str(self.provider_mirror)) + " }\n}\n"
+                )
+            config.write_text(configuration)
+            return self.invoke(["tofu", "-chdir=infra/tofu", *args],
+                               env=dict(self.tofu_env, TF_CLI_CONFIG_FILE=str(config)), **options)
+
+    def check_legacy_lifecycle(self):
+        if self.target.namespace == "managed" and self.target.name != "dev":
+            raise ValueError("legacy lifecycle is unmanaged dev only; staging/prod-sim require verified deployment")
+        if any((self.target.state_dir / name).exists() or (self.target.state_dir / name).is_symlink()
+               for name in MANAGED_MARKERS):
+            raise ValueError("legacy lifecycle refuses an active, pending, restored or monitored environment")
 
     def up(self):
+        self.check_legacy_lifecycle()
         self.check_engine()
         self.configure()
         path = self.target.state_dir / "infra.tfstate"
@@ -207,6 +226,11 @@ class LocalLab:
         self.compose("up", "--detach", "--build", "--wait", "--wait-timeout", "90")
 
     def down(self):
+        self.check_legacy_lifecycle()
+        self.teardown_test_stack()
+
+    def teardown_test_stack(self):
+        """Internal cleanup for verification runners that proved checkout ownership."""
         self.check_engine()
         self.compose("down", "--remove-orphans")  # Tofu-owned resources remain.
 
@@ -220,8 +244,11 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        if args.action in {"up", "down"} and not args.docker_socket:
-            raise ValueError("--docker-socket is required for operations on Docker")
+        if args.action in {"up", "down"}:
+            if args.environment != "dev":
+                raise ValueError("legacy lifecycle is unmanaged dev only; staging/prod-sim require verified deployment")
+            if not args.docker_socket:
+                raise ValueError("--docker-socket is required for operations on Docker")
         host = local_socket(args.docker_socket) if args.docker_socket else None
         target = Deployment(Path(__file__).resolve().parents[1], args.environment)
         lab = LocalLab(target, host, args.provider_mirror)

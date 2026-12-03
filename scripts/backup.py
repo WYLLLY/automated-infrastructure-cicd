@@ -202,6 +202,12 @@ def restore(target, gate, archive, approval):
         target.preflight(candidate, None)  # Existing PG volume or incompatible SQL is rejected before provisioning.
         target.begin(candidate, None)
         target.bootstrap_data(item)  # Deliberately do not run migration or seed.
+        redis_id = target.container(item, "redis")["Id"]
+        stream_size = target.docker.call(
+            "exec", redis_id, "redis-cli", "XLEN", "lab:order-events", capture_output=True, timeout=10,
+        ).stdout.strip()
+        if stream_size != b"0":
+            raise DeploymentFailure("restore expects a fresh empty Redis stream")
         db_id = database_id(target, item)
         with dump.open("rb") as source:
             target.docker.call(

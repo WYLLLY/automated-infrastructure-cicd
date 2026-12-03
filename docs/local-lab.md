@@ -34,10 +34,13 @@ curl --noproxy '*' -fsS http://127.0.0.1:18111/ready
 python3 scripts/lab.py dev down --docker-socket "$P11_SOCKET"
 ```
 
-Staging and prod-sim use 18112 and 18113. On a dedicated VM, use its canonical
-Unix socket path while executing inside that VM. A successful `down` stops
-only this checkout's Compose project; it retains all Tofu-owned resources
-and data. Do not reuse the loopback ports concurrently from another checkout.
+The legacy `up` and `down` commands are **unmanaged dev only**. They refuse a
+dev with active, pending, restored or monitored state. There is no legacy
+lifecycle boundary for staging (18112) or prod-sim (18113); use their verified
+[deployment workflow](promotion-and-rollback.md). On a dedicated VM, use its
+canonical local Unix socket. A successful unmanaged dev `down` stops only its
+Compose project and retains all ToFu-owned resources. Do not reuse ports
+concurrently from another checkout.
 
 `.lab/<env>` stores generated configuration and encrypted state, ignored by
 Git. Local encryption keys and generated fixture/DB credentials are at
@@ -58,7 +61,10 @@ python3 -m unittest discover -s tests -v
 python3 scripts/verify_m1.py --docker-socket "$P11_SOCKET"
 ```
 
-The live verifier starts all three isolated projects, checks network
+The live verifier uses a separate **verification-only** namespace:
+`p11-m1-check-*`, ports 18121–18123, and separate state, credentials, networks
+and volumes. It cannot deploy or touch managed staging/prod-sim. It starts
+three isolated verification projects, checks network
 membership, direct network-level isolation using only the verified lab
 addresses, Docker port bindings, private metrics, encrypted state envelopes,
 OpenTofu no-drift plans, idempotent Ansible and readiness,

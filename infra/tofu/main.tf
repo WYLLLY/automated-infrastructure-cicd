@@ -42,7 +42,7 @@ variable "docker_host" {
 variable "project" {
   type = string
   validation {
-    condition     = can(regex("^p11-[0-9a-f]{12}-(dev|staging|prod-sim)$", var.project))
+    condition     = can(regex("^p11-(m1-check-)?[0-9a-f]{12}-(dev|staging|prod-sim)$", var.project))
     error_message = "The project must be a scoped Project 11 environment."
   }
 }

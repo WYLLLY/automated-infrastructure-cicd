@@ -76,8 +76,10 @@ PostgreSQL plus récent que la sauvegarde disponible.
 4. La [procédure M5](recovery-runbook.md) explique l'export et la restauration.
    Le test complet crée une commande avant la sauvegarde et une après : la
    première doit réapparaître en dev, la deuxième rester uniquement en staging.
-   Le dev restauré doit aussi accepter une nouvelle commande. N'utilise pas
-   des données ou des services réels.
+   Une commande encore en attente au moment de la sauvegarde doit repartir
+   depuis l'outbox PostgreSQL et être réservée une seule fois dans le dev
+   restauré, avec un Redis vide au départ. Le dev doit ensuite accepter
+   une nouvelle commande. N'utilise pas de données ou de services réels.
 
 ## Bien lire les résultats
 
@@ -95,7 +97,11 @@ M5, le RPO décrit l'âge de la dernière donnée récupérable et le RTO le tem
 de remise en service. Ce test local vise un RPO d'au plus 60 s et un RTO d'au
 plus 120 s et affiche les mesures ; il ne met pas en place une planification
 de sauvegardes. Une sauvegarde plus ancienne implique une perte potentielle
-plus ancienne.
+plus ancienne. La restauration exige le reçu récent de scan de **l'archive
+exacte** de l'application. Pour une sauvegarde plus ancienne, il peut
+falloir rescanner cette archive et revérifier son démarrage. Reconstruire
+une image du même nom ne remplace pas ce contrôle. La remise à niveau
+automatique d'un ancien reçu n'est pas couverte.
 
 En entretien, je présenterais le projet ainsi : « J'ai construit deux chemins
 de récupération et je les ai testés sur des pannes réelles du labo. Le

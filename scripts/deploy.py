@@ -75,6 +75,8 @@ def record(path):
 
 class Target:
     def __init__(self, lab, docker, store):
+        if lab.target.namespace != "managed":
+            raise ValueError("verification-only namespaces cannot run managed deployments")
         self.lab = lab
         self.docker = docker
         self.store = store
