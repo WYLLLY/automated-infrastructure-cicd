@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +8,14 @@ from scripts.lab import Deployment, clean_runtime_env, local_socket, read_or_cre
 
 
 class LabContract(unittest.TestCase):
+    def test_public_cli_entry_points_parse_help_without_a_daemon(self):
+        for script in ("scripts/lab.py", "scripts/verify_m1.py"):
+            with self.subTest(script=script):
+                result = subprocess.run([sys.executable, script, "--help"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--docker-socket", result.stdout)
+
+
     def test_isolated_names_ports_and_state(self):
         with tempfile.TemporaryDirectory() as location:
             root = Path(location)
