@@ -1,0 +1,9 @@
+# Project 11 · Local infrastructure and CI/CD lab
+
+A zero-incremental-cost lab for building, configuring, deploying and recovering
+a small service on infrastructure you control. The target is a disposable local
+Docker daemon on Linux, not a cloud account or an Internet-facing production
+service. `prod-sim` means production-like controls, not production readiness.
+
+- [Source provenance](docs/provenance.md)
+- [Milestones, acceptance and cost boundaries](docs/acceptance.md)
