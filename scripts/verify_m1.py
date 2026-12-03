@@ -1,0 +1,129 @@
+"""Live proof: run from a fresh clone using only its disposable infrastructure."""
+
+import argparse
+import http.client
+import json
+import os
+from uuid import UUID, uuid4
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+from lab import Deployment, LocalLab, PORTS, local_socket
+
+
+def response(target, method, path, body=None, headers=None):
+    connection = http.client.HTTPConnection(target.bind, target.port, timeout=2)
+    try:
+        connection.request(method, path, body=body, headers=headers or {})
+        result = connection.getresponse()
+        return result.status, json.loads(result.read())
+    finally:
+        connection.close()
+
+
+def wait_for(check, expected, description):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            if check() == expected:
+                return
+        except (OSError, ValueError, http.client.HTTPException):
+            # Nginx can return a transitional non-JSON response while starting.
+            pass
+        time.sleep(0.25)
+    raise RuntimeError(f"timed out waiting for {description}")
+
+
+def inspect(lab, resource, name):
+    return json.loads(lab.docker(resource, "inspect", name, capture_output=True).stdout)[0]
+
+
+def verify_stack(lab):
+    target = lab.target
+    for name, internal in ((target.back, True), (target.edge, False)):
+        network = inspect(lab, "network", name)
+        assert network["Internal"] is internal and network["Driver"] == "bridge"
+    state_path = target.state_dir / "infra.tfstate"
+    state = json.loads(state_path.read_bytes())
+    # New OpenTofu encrypted-state envelope, not resource/secret JSON.
+    assert "encrypted_data" in state and "resources" not in state
+    stdout = lab.compose("ps", "--all", "--quiet", capture_output=True).stdout.decode()
+    containers = [inspect(lab, "container", cid) for cid in stdout.split()]
+    services = {c["Config"]["Labels"]["com.docker.compose.service"]: c for c in containers}
+    assert set(services) == {"api", "db", "redis", "relay", "worker", "migrate", "gateway"}
+    for service, container in services.items():
+        settings = container["HostConfig"]
+        expected = [target.back, target.edge] if service == "api" else [target.edge] if service == "gateway" else [target.back]
+        assert set(container["NetworkSettings"]["Networks"]) == set(expected)
+        expected_ports = {"8080/tcp": [{"HostIp": target.bind, "HostPort": str(target.port)}]} if service == "gateway" else {}
+        assert (settings["PortBindings"] or {}) == expected_ports
+        assert not settings["Privileged"] and settings["NetworkMode"] != "host"
+    assert any(m.get("Name") == target.database_volume for m in services["db"]["Mounts"])
+    wait_for(lambda: response(target, "GET", "/ready"), (200, {"status": "ready"}), target.name)
+    print(f"{target.name}: live topology, encryption envelope and gateway verified")
+
+
+def clean_existing(lab):
+    # The fresh checkout's own verified project name is the only resource prefix.
+    lab.down()
+    if (lab.target.state_dir / "infra.tfstate").is_file():
+        lab.tofu("destroy", "-input=false", "-auto-approve")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--docker-socket", required=True)
+    parser.add_argument("--provider-mirror", type=Path)
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("verification requires assertions; do not use optimized mode")
+    for port in PORTS.values():
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", port))
+    os.umask(0o077)
+    root = Path(__file__).resolve().parents[1]
+    if (root / ".lab").exists():
+        parser.error("use a fresh checkout with no .lab; this test removes its own volumes")
+    host = local_socket(args.docker_socket)
+    labs = [LocalLab(Deployment(root, name), host, args.provider_mirror) for name in PORTS]
+    active = []
+    try:
+        for lab in labs:
+            active.append(lab)
+            lab.up()
+            verify_stack(lab)
+        dev, staging, prod_sim = labs
+        code, order = response(dev.target, "POST", "/orders",
+                               body=json.dumps({"sku": "demo-widget", "quantity": 1}),
+                               headers={
+                                   "Content-Type": "application/json",
+                                   "Idempotency-Key": f"p11-{uuid4().hex}",
+                                   "Authorization": f"Bearer {dev.env['LAB_CLIENT_A_TOKEN']}",
+                               })
+        assert code == 202
+        assert str(UUID(order["id"])) == order["id"]
+        path = f"/orders/{order['id']}"
+        wait_for(lambda: response(dev.target, "GET", path)[1].get("state"), "RESERVED", "worker reservation")
+        assert response(staging.target, "GET", path)[0] == 404
+        assert response(prod_sim.target, "GET", path)[0] == 404
+        dev.down()
+        for kind, name in (("network", dev.target.back), ("network", dev.target.edge), ("volume", dev.target.database_volume)):
+            inspect(dev, kind, name)  # Compose down must not delete Tofu-owned resources.
+        dev.up()
+        wait_for(lambda: response(dev.target, "GET", path)[1].get("state"), "RESERVED", "retained state")
+        print("HTTP order completed, remained private to dev, and survived Compose down/up")
+    finally:
+        failed = []
+        for lab in reversed(active):
+            try:
+                clean_existing(lab)
+            except (OSError, subprocess.SubprocessError, ValueError):
+                failed.append(lab.target.project)
+        if failed:
+            raise RuntimeError(f"cleanup incomplete in these lab projects: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()

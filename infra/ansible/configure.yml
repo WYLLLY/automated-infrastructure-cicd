@@ -1,0 +1,34 @@
+---
+- name: Configure only the selected disposable lab environment
+  hosts: localhost
+  gather_facts: false
+  vars:
+    runtime_dir: "{{ lookup('ansible.builtin.env', 'LAB_RUNTIME') }}"
+    checkout: "{{ playbook_dir | dirname | dirname }}"
+  tasks:
+    - name: Require a managed environment in this exact checkout
+      ansible.builtin.assert:
+        that:
+          - runtime_dir in [checkout + '/.lab/dev', checkout + '/.lab/staging', checkout + '/.lab/prod-sim']
+
+    - name: Inspect input directory without following links
+      ansible.builtin.stat:
+        path: "{{ runtime_dir }}"
+        follow: false
+      register: runtime_info
+
+    - name: Require an existing directory owned by the invoker
+      ansible.builtin.assert:
+        that:
+          - runtime_info.stat.isdir | default(false)
+          - not (runtime_info.stat.islnk | default(true))
+          - runtime_info.stat.mode == '0700'
+          - (runtime_info.stat.uid | int) == (lookup('ansible.builtin.pipe', 'id -u') | int)
+          - (runtime_dir | realpath) == runtime_dir
+
+    - name: Render only the selected gateway configuration
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: "{{ runtime_dir }}/nginx.conf"
+        mode: '0644'
+        follow: false
