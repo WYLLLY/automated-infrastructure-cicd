@@ -282,9 +282,8 @@ class Docker:
         self.env = clean_runtime_env(os.environ)
 
     def call(self, *args, **kwargs):
-        return subprocess.run(
-            ["docker", "--host", self.host, *args], env=self.env, check=True, **kwargs,
-        )
+        kwargs.setdefault("check", True)
+        return subprocess.run(["docker", "--host", self.host, *args], env=self.env, **kwargs)
 
     def platform(self):
         parts = self.call(

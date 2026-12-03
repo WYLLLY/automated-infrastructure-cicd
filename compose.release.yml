@@ -1,0 +1,19 @@
+x-release: &release
+  image: "${P11_RELEASE_TAG:?run scripts/deploy.py}"
+  pull_policy: never
+  build: !reset null
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges"]
+
+services:
+  migrate:
+    <<: *release
+  api:
+    <<: *release
+    environment:
+      P11_ENVIRONMENT: "${P11_ENVIRONMENT:?run scripts/deploy.py}"
+  relay:
+    <<: *release
+  worker:
+    <<: *release

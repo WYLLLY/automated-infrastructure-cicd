@@ -9,3 +9,4 @@ service. `prod-sim` means production-like controls, not production readiness.
 - [Milestones, acceptance and cost boundaries](docs/acceptance.md)
 - [M1 local lab and verification](docs/local-lab.md)
 - [M2 artifact and quality gate](docs/release-gate.md)
+- [M3 promotion, manual approval and rollback drill](docs/promotion-and-rollback.md)

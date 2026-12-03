@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from lab import Deployment, clean_runtime_env
+from promotion_store import record_gate
 from release import Docker, PLATFORMS, build_release, canonical_local_path, verify_archive
 from scanner import scan
 
@@ -64,6 +65,7 @@ def main():
         except subprocess.TimeoutExpired:
             docker.call("rm", "--force", name, timeout=15)
             raise
+        record_gate(args.out, loaded)
         print(f"Gate passed for {loaded.revision} {loaded.platform} ({loaded.image_id}).")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, f"CI gate stopped: {error}\n")
