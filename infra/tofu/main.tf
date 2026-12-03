@@ -78,3 +78,9 @@ resource "docker_volume" "postgres" {
   name   = "${var.project}-postgres"
   driver = "local"
 }
+
+resource "docker_network" "ops" {
+  name       = "${var.project}-ops"
+  internal   = true
+  attachable = false
+}

@@ -1,0 +1,11 @@
+groups:
+  - name: project11-staging
+    rules:
+      - alert: P11ReadinessUnavailable
+        expr: (p11_api_ready == 0) or absent(p11_api_ready)
+        for: 5s
+        labels:
+          severity: lab
+          environment: staging
+        annotations:
+          summary: Fixed staging readiness probe failed or disappeared

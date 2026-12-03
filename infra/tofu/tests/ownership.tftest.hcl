@@ -18,6 +18,11 @@ run "dev_resources" {
     condition     = docker_network.edge.name == "p11-0123456789ab-dev-edge" && docker_volume.postgres.name == "p11-0123456789ab-dev-postgres"
     error_message = "Edge and volume must be dev-scoped and separate."
   }
+  assert {
+    condition     = docker_network.ops.internal && docker_network.ops.name == "p11-0123456789ab-dev-ops"
+    error_message = "Operations must use a separate internal bridge."
+  }
+
 }
 
 run "staging_resources" {

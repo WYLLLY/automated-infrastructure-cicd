@@ -92,12 +92,22 @@ class Target:
         if self.pending_path.exists() or self.pending_path.is_symlink():
             raise DeploymentFailure("unresolved pending transaction; inspect the lab before retrying")
 
-    def compose(self, item, *args, **options):
+    def compose(self, item, *args, monitoring=None, **options):
+        marker = self.lab.target.state_dir / "monitoring-enabled.json"
+        if monitoring is None:
+            monitoring = marker.exists() or marker.is_symlink()
+            if monitoring and metadata(read_bytes(marker)) != {"enabled": True}:
+                raise DeploymentFailure("invalid local monitoring marker")
         env = dict(self.lab.env, P11_RELEASE_TAG=item.tag, P11_ENVIRONMENT=self.name)
+        files = ["-f", "compose.yml", "-f", "compose.release.yml"]
+        if monitoring:
+            if self.name != "staging":
+                raise DeploymentFailure("this monitoring lab is staging-only")
+            env["P11_OPS_NETWORK"] = self.lab.target.project + "-ops"
+            files.extend(["-f", "compose.monitor.yml"])
         return self.lab.invoke([
             "docker", "--host", self.docker.host, "compose", "--project-name", self.lab.target.project,
-            "--env-file", "/dev/null", "-f", "compose.yml", "-f", "compose.release.yml",
-            *args,
+            "--env-file", "/dev/null", *files, *args,
         ], env=env, **options)
 
     def container(self, item, service):

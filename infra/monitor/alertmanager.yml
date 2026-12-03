@@ -1,0 +1,13 @@
+route:
+  receiver: local-sink
+  group_by: [alertname]
+  group_wait: 0s
+  group_interval: 4s
+  repeat_interval: 1h
+receivers:
+  - name: local-sink
+    webhook_configs:
+      - url: http://alert-sink:8091/alert
+        send_resolved: true
+        max_alerts: 1
+        timeout: 3s

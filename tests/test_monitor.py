@@ -1,0 +1,33 @@
+import unittest
+
+from infra.monitor.service import AlertHistory, decode_alert
+
+
+class MonitoringContract(unittest.TestCase):
+    def test_sink_keeps_only_expected_transition_not_arbitrary_labels(self):
+        message = {"status": "firing", "alerts": [{
+            "status": "firing", "labels": {"alertname": "P11ReadinessUnavailable", "user": "not-retained"},
+            "annotations": {"raw": "not-retained"},
+        }]}
+        self.assertEqual(decode_alert(message), "firing")
+        message["alerts"][0]["labels"]["alertname"] = "OutsideLab"
+        with self.assertRaises(ValueError):
+            decode_alert(message)
+
+    def test_rejects_mixed_invalid_payload(self):
+        for item in ({}, {"status": "resolved", "alerts": []}, {"status": "firing", "alerts": [
+            {"status": "resolved", "labels": {"alertname": "P11ReadinessUnavailable"}},
+        ]}):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                decode_alert(item)
+
+    def test_bounded_transition_history_deduplicates_repeated_notifications(self):
+        history = AlertHistory(max_events=2)
+        history.record("firing", 1.0)
+        history.record("firing", 2.0)
+        history.record("resolved", 3.0)
+        history.record("firing", 4.0)
+        self.assertEqual(history.events(), [
+            {"sequence": 2, "status": "resolved", "received_unix": 3.0},
+            {"sequence": 3, "status": "firing", "received_unix": 4.0},
+        ])

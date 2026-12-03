@@ -1,0 +1,9 @@
+apiVersion: 1
+providers:
+  - name: project11
+    folder: Project 11
+    type: file
+    disableDeletion: true
+    editable: false
+    options:
+      path: /etc/grafana/project11
