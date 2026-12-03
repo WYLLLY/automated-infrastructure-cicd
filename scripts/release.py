@@ -58,6 +58,8 @@ class Manifest:
     revision: str
     platform: str
     image_id: str
+    config_sha256: str
+    oci_manifest_sha256: str | None
     tag: str
     archive_sha256: str
     archive_bytes: int
@@ -72,6 +74,10 @@ class Manifest:
             type(item.schema) is not int or item.schema != 1
             or type(item.archive_bytes) is not int or not 0 < item.archive_bytes <= MAX_ARCHIVE
             or not isinstance(item.archive_sha256, str) or not DIGEST.fullmatch(item.archive_sha256)
+            or not isinstance(item.config_sha256, str) or not DIGEST.fullmatch(item.config_sha256)
+            or (item.oci_manifest_sha256 is not None and (
+                not isinstance(item.oci_manifest_sha256, str) or not DIGEST.fullmatch(item.oci_manifest_sha256)
+            ))
             or not isinstance(item.image_id, str)
             or not item.image_id.startswith("sha256:") or not DIGEST.fullmatch(item.image_id[7:])
             or item.tag != build_tag(item.revision, item.platform)
@@ -149,41 +155,56 @@ def blob(archive, members, descriptor):
     return metadata(content)
 
 
-def verify_oci_metadata(archive, members, item, layers):
+def verify_oci_metadata(archive, members, tag, image_platform, config_sha, layers):
     if "index.json" not in members:
         if "oci-layout" in members:
             raise ValueError("incomplete OCI metadata")
-        return
+        return None
+    layout = metadata(read_member(archive, members, "oci-layout"))
+    if layout != {"imageLayoutVersion": "1.0.0"}:
+        raise ValueError("unexpected OCI image layout")
     index = metadata(read_member(archive, members, "index.json"))
     entries = index["manifests"]
     if index.get("schemaVersion") != 2 or not isinstance(entries, list) or len(entries) != 1:
         raise ValueError("expected one OCI image descriptor")
     descriptor = entries[0]
+    if descriptor.get("mediaType") not in (
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    ):
+        raise ValueError("expected an OCI image manifest, not an index")
     annotations = descriptor.get("annotations", {})
-    if annotations.get("io.containerd.image.name", "docker.io/library/" + item.tag) not in (
-        item.tag, "docker.io/library/" + item.tag,
+    if annotations.get("io.containerd.image.name") not in (
+        tag, "docker.io/library/" + tag,
     ):
         raise ValueError("OCI archive would load an unexpected image name")
-    if annotations.get("org.opencontainers.image.ref.name", item.tag.split(":")[1]) not in (
-        item.tag, item.tag.split(":")[1], "docker.io/library/" + item.tag,
+    if annotations.get("org.opencontainers.image.ref.name") not in (
+        tag, tag.split(":")[1], "docker.io/library/" + tag,
     ):
         raise ValueError("OCI archive would load an unexpected tag")
     if "platform" in descriptor:
         platform = descriptor["platform"]
-        if f"{platform.get('os')}/{platform.get('architecture')}" != item.platform:
+        if f"{platform.get('os')}/{platform.get('architecture')}" != image_platform:
             raise ValueError("OCI descriptor reports a different platform")
     oci = blob(archive, members, descriptor)
-    if oci.get("schemaVersion") != 2 or oci["config"]["digest"] != item.image_id:
+    if (oci.get("schemaVersion") != 2 or oci["config"]["digest"] != "sha256:" + config_sha):
         raise ValueError("OCI and Docker image metadata disagree")
-    expected_layers = ["blobs/sha256/" + layer["digest"][7:] for layer in oci["layers"]]
+    blob(archive, members, oci["config"])
+    expected_layers = []
+    for layer in oci["layers"]:
+        digest = layer["digest"]
+        if not isinstance(digest, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
+            raise ValueError("invalid OCI layer descriptor")
+        layer_path = "blobs/sha256/" + digest[7:]
+        if not isinstance(layer.get("size"), int) or members[layer_path].size != layer["size"]:
+            raise ValueError("OCI layer size does not match the archive")
+        expected_layers.append(layer_path)
     if expected_layers != layers:
         raise ValueError("OCI and Docker layer lists disagree")
+    return descriptor["digest"][7:]
 
 
-def verify_contents(source, item):
-    observed, size = file_digest(source, item.archive_bytes)
-    if observed != item.archive_sha256 or size != item.archive_bytes:
-        raise ValueError("archive size or SHA-256 mismatch before image load")
+def archive_identity(source, tag, image_platform):
     source.seek(0)
     try:
         with tarfile.open(fileobj=source, mode="r:") as archive:
@@ -194,24 +215,36 @@ def verify_contents(source, item):
                     raise ValueError("archive contains a duplicated, unsupported or excessive member")
                 members[name] = entry
             entries = metadata(read_member(archive, members, "manifest.json"))
-            if not isinstance(entries, list) or len(entries) != 1 or entries[0]["RepoTags"] != [item.tag]:
+            if not isinstance(entries, list) or len(entries) != 1 or entries[0]["RepoTags"] != [tag]:
                 raise ValueError("expected one exact scoped Docker image tag")
             entry = entries[0]
             raw = read_member(archive, members, entry["Config"])
             config = metadata(raw)
-            if item.image_id != "sha256:" + hashlib.sha256(raw).hexdigest():
-                raise ValueError("embedded image config digest does not match the Docker image ID")
-            if item.platform != f"{config.get('os')}/{config.get('architecture')}":
+            config_sha = hashlib.sha256(raw).hexdigest()
+            if image_platform != f"{config.get('os')}/{config.get('architecture')}":
                 raise ValueError("embedded image platform does not match")
             layers = entry["Layers"]
             if not isinstance(layers, list) or any(
                 member_name(path) not in members or not members[path].isfile() for path in layers
             ):
                 raise ValueError("archive has invalid layer references")
-            verify_oci_metadata(archive, members, item, layers)
+            oci_sha = verify_oci_metadata(archive, members, tag, image_platform, config_sha, layers)
     except (KeyError, AttributeError, IndexError, TypeError, RecursionError, tarfile.TarError) as error:
         raise ValueError("invalid or unsupported Docker archive metadata") from error
     source.seek(0)
+    return config_sha, oci_sha
+
+
+def verify_contents(source, item):
+    observed, size = file_digest(source, item.archive_bytes)
+    if observed != item.archive_sha256 or size != item.archive_bytes:
+        raise ValueError("archive size or SHA-256 mismatch before image load")
+    config_sha, oci_sha = archive_identity(source, item.tag, item.platform)
+    if (config_sha, oci_sha) != (item.config_sha256, item.oci_manifest_sha256):
+        raise ValueError("archive config or OCI manifest digest failed verification")
+    accepted_ids = {"sha256:" + sha for sha in (config_sha, oci_sha) if sha is not None}
+    if item.image_id not in accepted_ids:
+        raise ValueError("Docker image ID does not match either verified identity")
 
 
 def verify_archive(root, platform):
@@ -298,16 +331,21 @@ def build_release(docker, root, output, platform):
         # Build context contains only versioned upstream app files, not ignored runtime files.
         context = staging / "context"
         context.mkdir()
-        tar = subprocess.check_output(["git", "archive", revision, "app"], cwd=root)
+        recipe = "infra/images/runtime.Dockerfile"
+        tar = subprocess.check_output(["git", "archive", revision, "app", recipe], cwd=root)
         subprocess.run(["tar", "-xf", "-", "-C", str(context)], input=tar, check=True)
-        docker.call("build", "--platform", platform, "--target", "runtime", "--tag", tag, str(context / "app"))
+        dockerfile = context / "app" / "project11-runtime.Dockerfile"
+        shutil.copyfile(context / recipe, dockerfile)
+        docker.call("build", "--platform", platform, "--file", str(dockerfile),
+                    "--tag", tag, str(context / "app"))
         image, actual_platform = docker.image_identity(tag)
         if actual_platform != platform:
             raise ValueError("builder produced a different platform")
         docker.call("save", "--platform", platform, "--output", str(package / IMAGE), tag)
         with regular_file(package / IMAGE, MAX_ARCHIVE) as source:
             digest, size = file_digest(source, MAX_ARCHIVE)
-        item = Manifest(1, revision, platform, image, tag, digest, size)
+            config_sha, oci_sha = archive_identity(source, tag, platform)
+        item = Manifest(1, revision, platform, image, config_sha, oci_sha, tag, digest, size)
         (package / MANIFEST).write_text(json.dumps(asdict(item), indent=2, sort_keys=True) + "\n")
         verify_archive(package, platform)
         output.mkdir(mode=0o700, exist_ok=False)

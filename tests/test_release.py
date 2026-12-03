@@ -42,6 +42,7 @@ class ReleaseContract(unittest.TestCase):
         (self.root / "image.tar").write_bytes(data)
         self.manifest = {
             "schema": 1, "revision": REV, "platform": PLATFORM, "image_id": image, "tag": TAG,
+            "config_sha256": image[7:], "oci_manifest_sha256": None,
             "archive_sha256": hashlib.sha256(data).hexdigest(), "archive_bytes": len(data),
         }
         self.write_manifest()
@@ -132,3 +133,37 @@ class ReleaseContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_release(Uncontacted(), root, link, PLATFORM)
         self.assertFalse(destination.exists())
+
+    def test_containerd_daemon_id_is_distinct_from_archive_and_config(self):
+        config = json.dumps({"os": "linux", "architecture": "arm64", "config": {}}).encode()
+        config_sha = hashlib.sha256(config).hexdigest()
+        config_path = f"blobs/sha256/{config_sha}"
+        oci = json.dumps({"schemaVersion": 2, "config": {"digest": f"sha256:{config_sha}", "size": len(config)}, "layers": []}).encode()
+        manifest_sha = hashlib.sha256(oci).hexdigest()
+        oci_path = f"blobs/sha256/{manifest_sha}"
+        index = {"schemaVersion": 2, "manifests": [{
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "digest": f"sha256:{manifest_sha}", "size": len(oci),
+            "annotations": {"io.containerd.image.name": f"docker.io/library/{TAG}",
+                            "org.opencontainers.image.ref.name": TAG.split(":")[1]},
+        }]}
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w") as archive:
+            for name, value in {
+                "oci-layout": b'{"imageLayoutVersion":"1.0.0"}',
+                "index.json": json.dumps(index).encode(),
+                "manifest.json": json.dumps([{"Config": config_path, "RepoTags": [TAG], "Layers": []}]).encode(),
+                config_path: config, oci_path: oci,
+            }.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(value)
+                archive.addfile(member, io.BytesIO(value))
+        self.make_artifact(stream.getvalue(), "sha256:" + manifest_sha)
+        self.manifest["config_sha256"] = config_sha
+        self.manifest["oci_manifest_sha256"] = manifest_sha
+        self.write_manifest()
+        self.assertEqual(verify_archive(self.root, PLATFORM).image_id, "sha256:" + manifest_sha)
+        self.manifest["oci_manifest_sha256"] = "e" * 64
+        self.write_manifest()
+        with self.assertRaises(ValueError):
+            verify_archive(self.root, PLATFORM)

@@ -78,8 +78,8 @@ def scan(artifact, platform, scanner, evidence, environ):
         cache = work / "cache"
         raw = work / "findings.json"
         common = [
-            scanner, "--cache-dir", str(cache), "--config", "/dev/null", "--disable-telemetry",
-            "image", "--timeout", "8m", "--db-repository", DB_REPOSITORY,
+            scanner, "--cache-dir", str(cache), "--config", "",
+            "image", "--disable-telemetry", "--timeout", "8m", "--db-repository", DB_REPOSITORY,
         ]
         subprocess.run(
             [*common, "--download-db-only"], env=environ, check=True, timeout=500,
@@ -90,14 +90,15 @@ def scan(artifact, platform, scanner, evidence, environ):
         )
         subprocess.run([
             *common, "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--skip-db-update",
-            "--skip-java-db-update", "--offline-scan", "--skip-check-update", "--ignorefile", "/dev/null",
+            "--skip-java-db-update", "--offline-scan", "--skip-check-update", "--ignorefile", "",
             "--format", "json", "--output", str(raw), "--input", str(path),
         ], env=environ, check=True, timeout=500, stdout=subprocess.DEVNULL)
-        findings = evaluate(raw.read_bytes(), item.image_id)
+        findings = evaluate(raw.read_bytes(), "sha256:" + item.config_sha256)
         evidence.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         blocker_count = sum(bool(row[4]) for row in findings)
         summary = {
-            "image_id": item.image_id, "archive_sha256": item.archive_sha256,
+            "image_id": item.image_id, "config_sha256": item.config_sha256,
+            "oci_manifest_sha256": item.oci_manifest_sha256, "archive_sha256": item.archive_sha256,
             "platform": item.platform, "database_updated_utc": updated, "trivy": VERSION,
             "blocking_fixable_high_critical": blocker_count,
             "unfixed_high_critical": len(findings) - blocker_count,

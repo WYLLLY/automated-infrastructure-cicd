@@ -14,9 +14,17 @@ python3 scripts/ci_gate.py --platform linux/amd64 --docker-socket "$P11_SOCKET" 
 
 The runner validates Compose for all three environments without starting them,
 runs the tests, builds the single native-platform application from committed
-source, and saves an archive. The manifest distinguishes the SHA-256 of archive
-bytes from the Docker image ID, which is the SHA-256 of its embedded config.
-The manifest is not a registry manifest digest or a signature. A matching
+source, and saves an archive. The M2 release Dockerfile applies the pinned
+Debian libzstd1 correction observed in the initial scan without modifying the
+vendored application or the M1 development Dockerfile. Availability of that
+exact distribution package is required; bump it deliberately with a fresh
+scan if the upstream package repository supersedes it. The manifest distinguishes the SHA-256 of archive
+bytes, the embedded config SHA-256, the embedded OCI image-manifest SHA-256
+when present, and the engine's observed image ID. Docker's storage backend
+can expose the config digest or OCI manifest digest as its ImageID. The
+containerd-backed Docker 29.5.2 lab reports the latter; after reload this gate
+requires the same observed engine identity. These fields are not a remote
+registry reference or a signature, nor a cross-version reproducibility claim. A matching
 manifest and archive are integrity evidence, not proof of authenticity if
 someone can replace both files. Use local trusted artifacts only. Choose a
 canonical, operator-owned output path (this checkout’s ignored `artifacts/`
