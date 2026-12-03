@@ -1,0 +1,61 @@
+x-ops: &ops
+  networks: [ops]
+  security_opt: ["no-new-privileges"]
+  cap_drop: [ALL]
+
+x-helper: &helper
+  <<: *ops
+  image: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+  user: "65534:65534"
+  read_only: true
+  pids_limit: 32
+  mem_limit: 96m
+  volumes:
+    - ./infra/monitor/service.py:/service.py:ro
+
+services:
+  api:
+    networks: [back, edge, ops]
+  health-probe:
+    <<: *helper
+    command: ["python", "-u", "/service.py", "probe"]
+  alert-sink:
+    <<: *helper
+    command: ["python", "-u", "/service.py", "sink"]
+  prometheus:
+    <<: *ops
+    image: prom/prometheus:v3.10.0@sha256:4a61322ac1103a0e3aea2a61ef1718422a48fa046441f299d71e660a3bc71ae9
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=1h"]
+    tmpfs: ["/prometheus:uid=65534,gid=65534,mode=0700,size=96m"]
+    volumes:
+      - ./infra/monitor/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/monitor/rules.yml:/etc/prometheus/rules.yml:ro
+  alertmanager:
+    <<: *ops
+    image: prom/alertmanager:v0.32.0@sha256:58e117eabccebbff04e6643a3432d6315a2cc3a8c24ab5849bc628886bf08857
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--cluster.listen-address="]
+    tmpfs: ["/alertmanager:uid=65534,gid=65534,mode=0700,size=16m"]
+    volumes:
+      - ./infra/monitor/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+  grafana:
+    <<: *ops
+    image: grafana/grafana:12.4.0@sha256:b0ae311af06228bcfd4a620504b653db80f5b91e94dc3dc2a5b7dab202bcde20
+    tmpfs: ["/var/lib/grafana:uid=472,gid=0,mode=0700,size=96m"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+    volumes:
+      - ./infra/monitor/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/monitor/grafana/dashboards:/etc/grafana/project11:ro
+
+networks:
+  ops:
+    external: true
+    name: "${P11_OPS_NETWORK:?run scripts/monitor.py}"

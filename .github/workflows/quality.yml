@@ -1,0 +1,23 @@
+name: local-equivalent-quality
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 scripts/install_trivy.py "$RUNNER_TEMP/p11-tools"
+      - name: Run the same release gate as the dedicated local runner
+        run: |
+          socket="unix://$(realpath /var/run/docker.sock)"
+          work="$(realpath "$RUNNER_TEMP")"
+          python3 scripts/ci_gate.py --platform linux/amd64 --docker-socket "$socket" \
+            --trivy "$RUNNER_TEMP/p11-tools/trivy" --out "$work/p11-quality"
