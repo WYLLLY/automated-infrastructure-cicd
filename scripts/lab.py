@@ -164,17 +164,17 @@ class LocalLab:
             check=True, **options,
         )
 
-    def configure(self):
+    def configure(self, **options):
         local_env = clean_runtime_env(os.environ)
         local_env.update(
             LAB_RUNTIME=str(self.target.state_dir),
             ANSIBLE_CONFIG=str(self.target.root / "infra/ansible/ansible.cfg"),
             ANSIBLE_NOCOLOR="1",
         )
-        self.invoke([
+        return self.invoke([
             "ansible-playbook", "-i", "localhost,", "-c", "local",
             "infra/ansible/configure.yml",
-        ], env=local_env)
+        ], env=local_env, **options)
 
     def docker(self, *args, **options):
         endpoint = ["--host", self.host] if self.host else []
@@ -195,8 +195,8 @@ class LocalLab:
         if len(report) != 2 or report[1] != "linux" or int(report[0].split(".")[0]) < 28:
             raise ValueError("use Docker Engine 28+ on a dedicated Linux Docker daemon")
 
-    def tofu(self, *args):
-        return self.invoke(["tofu", "-chdir=infra/tofu", *args], env=self.tofu_env)
+    def tofu(self, *args, **options):
+        return self.invoke(["tofu", "-chdir=infra/tofu", *args], env=self.tofu_env, **options)
 
     def up(self):
         self.check_engine()
@@ -212,7 +212,7 @@ class LocalLab:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Select only a dedicated local Linux VM or rootless lab daemon you control; a Unix socket alone cannot prove dedication.")
     parser.add_argument("environment", choices=PORTS)
     parser.add_argument("action", choices=("configure", "config-check", "up", "down"))
     parser.add_argument("--docker-socket", help="canonical unix:/// URL of the disposable Docker daemon")

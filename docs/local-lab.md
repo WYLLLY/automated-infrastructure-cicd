@@ -59,7 +59,9 @@ python3 scripts/verify_m1.py --docker-socket "$P11_SOCKET"
 ```
 
 The live verifier starts all three isolated projects, checks network
-membership, Docker port bindings, encrypted state envelopes and readiness,
+membership, direct network-level isolation using only the verified lab
+addresses, Docker port bindings, private metrics, encrypted state envelopes,
+OpenTofu no-drift plans, idempotent Ansible and readiness,
 sends one synthetic order, then checks isolation and persistence through
 Compose stop/recreate. It attempts to remove only its own disposable set
 of containers/networks/volumes. It refuses to run from an already-used checkout

@@ -9,16 +9,18 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from lab import Deployment, LocalLab, PORTS, local_socket
 
 
-def response(target, method, path, body=None, headers=None):
+def response(target, method, path, body=None, headers=None, *, decode=True):
     connection = http.client.HTTPConnection(target.bind, target.port, timeout=2)
     try:
         connection.request(method, path, body=body, headers=headers or {})
         result = connection.getresponse()
-        return result.status, json.loads(result.read())
+        payload = result.read()
+        return result.status, json.loads(payload) if decode else payload
     finally:
         connection.close()
 
@@ -62,7 +64,49 @@ def verify_stack(lab):
         assert not settings["Privileged"] and settings["NetworkMode"] != "host"
     assert any(m.get("Name") == target.database_volume for m in services["db"]["Mounts"])
     wait_for(lambda: response(target, "GET", "/ready"), (200, {"status": "ready"}), target.name)
-    print(f"{target.name}: live topology, encryption envelope and gateway verified")
+    assert response(target, "GET", "/metrics", decode=False)[0] == 404
+    assert response(target, "GET", "/metrics/", decode=False)[0] == 404
+    assert response(target, "GET", "/%6detrics", decode=False)[0] == 404
+    plan = lab.tofu("plan", "-detailed-exitcode", "-input=false", "-no-color",
+                    capture_output=True, text=True)
+    assert "No changes." in plan.stdout
+    recap = lab.configure(capture_output=True, text=True)
+    assert re.search(r"changed=0\s+unreachable=0\s+failed=0", recap.stdout)
+    print(f"{target.name}: topology, encrypted state, gateway, zero-drift plan and idempotent config verified")
+    return services["api"], services["worker"]
+
+
+def verify_private_networks(labs, inventory):
+    """Probe only exact API addresses of these three just-verified lab stacks."""
+    addresses = []
+    workers = []
+    for lab, (api, worker) in zip(labs, inventory, strict=True):
+        addr = api["NetworkSettings"]["Networks"][lab.target.back]["IPAddress"]
+        ipv4 = ipaddress.IPv4Address(addr)
+        assert any(ipv4 in block for block in RFC1918)
+        addresses.append(str(ipv4))
+        workers.append(worker["Id"])
+    assert len(set(addresses)) == len(labs)
+    code = (
+        "import socket, sys\n"
+        "try:\n"
+        "    with socket.create_connection((sys.argv[1], 8000), timeout=1): pass\n"
+        "except OSError:\n"
+        "    print('blocked')\n"
+        "else:\n"
+        "    print('open')\n"
+    )
+    for source, lab in enumerate(labs):
+        for destination in (source, *(i for i in range(len(labs)) if i != source)):
+            reply = lab.docker("exec", workers[source], "python", "-c", code,
+                               addresses[destination], capture_output=True, text=True)
+            assert reply.stdout.strip() == ("open" if source == destination else "blocked"), (
+                lab.target.name, labs[destination].target.name
+            )
+    print("Three positive own-backend connections and six blocked cross-environment connections")
+
+
+RFC1918 = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 
 
 def clean_existing(lab):
@@ -89,11 +133,13 @@ def main():
     host = local_socket(args.docker_socket)
     labs = [LocalLab(Deployment(root, name), host, args.provider_mirror) for name in PORTS]
     active = []
+    inventory = []
     try:
         for lab in labs:
             active.append(lab)
             lab.up()
-            verify_stack(lab)
+            inventory.append(verify_stack(lab))
+        verify_private_networks(labs, inventory)
         dev, staging, prod_sim = labs
         code, order = response(dev.target, "POST", "/orders",
                                body=json.dumps({"sku": "demo-widget", "quantity": 1}),
