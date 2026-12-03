@@ -13,7 +13,9 @@ python3 scripts/monitor.py --platform linux/arm64 --docker-socket "$P11_SOCKET"
 OpenTofu owns each separate internal `ops` bridge. Prometheus, Grafana,
 Alertmanager, the fixed readiness probe and the sink join only staging's
 operations bridge; API joins it for scraping, while PostgreSQL and Redis do not.
-There are no public notification destinations. The sink retains only the last
+Re-running the same enable command verifies its live topology and reconciles
+only the fixed monitoring services if a component has stopped. A marker alone
+is never a health check. There are no public notification destinations. The sink retains only the last
 16 transitions of one declared alert with sequence, firing/resolved state and
 receipt time. Raw payload, labels, addresses and annotations are not logged or
 stored. In-memory alert data and local monitoring storage are disposable.

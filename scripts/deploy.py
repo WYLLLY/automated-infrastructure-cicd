@@ -92,12 +92,20 @@ class Target:
         if self.pending_path.exists() or self.pending_path.is_symlink():
             raise DeploymentFailure("unresolved pending transaction; inspect the lab before retrying")
 
-    def compose(self, item, *args, monitoring=None, **options):
+    def monitoring_enabled(self):
         marker = self.lab.target.state_dir / "monitoring-enabled.json"
+        if not (marker.exists() or marker.is_symlink()):
+            return False
+        state = metadata(read_bytes(marker))
+        if not isinstance(state, dict) or set(state) != {"enabled"} or state["enabled"] is not True:
+            raise DeploymentFailure("invalid local monitoring marker")
+        if self.name != "staging":
+            raise DeploymentFailure("this monitoring lab is staging-only")
+        return True
+
+    def compose(self, item, *args, monitoring=None, **options):
         if monitoring is None:
-            monitoring = marker.exists() or marker.is_symlink()
-            if monitoring and metadata(read_bytes(marker)) != {"enabled": True}:
-                raise DeploymentFailure("invalid local monitoring marker")
+            monitoring = self.monitoring_enabled()
         env = dict(self.lab.env, P11_RELEASE_TAG=item.tag, P11_ENVIRONMENT=self.name)
         files = ["-f", "compose.yml", "-f", "compose.release.yml"]
         if monitoring:

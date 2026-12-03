@@ -31,3 +31,27 @@ class MonitoringContract(unittest.TestCase):
             {"sequence": 2, "status": "resolved", "received_unix": 3.0},
             {"sequence": 3, "status": "firing", "received_unix": 4.0},
         ])
+
+    def test_existing_marker_does_not_hide_unavailable_monitor(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from scripts.deploy import DeploymentFailure
+        from scripts.monitor import enable
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "monitoring-enabled.json").write_text('{"enabled":true}')
+            target = Mock(unsafe=True)
+            target.lab.target = SimpleNamespace(
+                state_dir=path, project="p11-test-staging", back="back", edge="edge",
+            )
+            target.monitoring_enabled.return_value = True
+            target.container.side_effect = DeploymentFailure("missing monitor")
+            target.docker.call.return_value.stdout = b'[{"Internal":true}]'
+            target.compose.side_effect = DeploymentFailure("controlled repair fails")
+            with self.assertRaisesRegex(DeploymentFailure, "existing monitoring is degraded"):
+                enable(target)
+            self.assertTrue(target.compose.called)
+            self.assertTrue((path / "monitoring-enabled.json").is_file())

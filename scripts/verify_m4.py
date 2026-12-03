@@ -171,8 +171,21 @@ def main():
                        cwd=CHECKOUT, check=True, timeout=300)
         store = Store(CHECKOUT / ".lab" / "releases", args.platform)
         target = Target(lab, docker, store)
+        active = target.current()
+        item = target.verify_current(active)
+        starting_data = target.data_fingerprint(item)
+        starting_api = target.container(item, "api")["Id"]
         with lock(CHECKOUT / ".lab" / "promotion.lock"), lock(lab.target.state_dir / ".command-lock"):
-            drill(target, target.verify_current(target.current()))
+            target.compose(item, "stop", "--timeout", "3", "alert-sink", timeout=15)
+            assert target.container(item, "alert-sink")["State"]["Running"] is False
+        subprocess.run([sys.executable, "-u", "scripts/monitor.py", *cmd],
+                       cwd=CHECKOUT, check=True, timeout=300)
+        with lock(CHECKOUT / ".lab" / "promotion.lock"), lock(lab.target.state_dir / ".command-lock"):
+            assert target.container(item, "alert-sink")["State"]["Running"] is True
+            assert target.container(item, "api")["Id"] == starting_api
+            assert target.data_fingerprint(item) == starting_data
+            print("Existing marker with stopped local sink was reconciled; app and data unchanged.")
+            drill(target, target.verify_current(active))
     finally:
         lab.down()
         if (lab.target.state_dir / "infra.tfstate").is_file():
