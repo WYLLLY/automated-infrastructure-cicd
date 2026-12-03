@@ -190,7 +190,7 @@ class Target:
         )
         require_schema(metadata(output.stdout))
 
-    def bootstrap(self, item):
+    def bootstrap_data(self, item):
         # Cold install only; the transaction refuses any existing data volume.
         path = self.lab.target.state_dir / "infra.tfstate"
         self.lab.configure()
@@ -198,8 +198,11 @@ class Target:
         self.lab.tofu("apply", "-input=false", "-auto-approve", timeout=90)
         self.compose(item, "up", "--detach", "--no-build", "--wait", "--wait-timeout", "45", "db", "redis", timeout=75)
         self.compose(item, "pull", "gateway", timeout=120)
-        self.compose(item, "run", "--rm", "--no-deps", "--pull", "never", "migrate", timeout=45)
         self.original_data = self.data_fingerprint(item)
+
+    def bootstrap(self, item):
+        self.bootstrap_data(item)
+        self.compose(item, "run", "--rm", "--no-deps", "--pull", "never", "migrate", timeout=45)
 
     def begin(self, desired, prior):
         atomic_json(self.pending_path, {"candidate": asdict(desired), "prior": asdict(prior) if prior else None})
