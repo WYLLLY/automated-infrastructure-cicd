@@ -18,5 +18,6 @@ jobs:
       - name: Run the same release gate as the dedicated local runner
         run: |
           socket="unix://$(realpath /var/run/docker.sock)"
+          work="$(realpath "$RUNNER_TEMP")"
           python3 scripts/ci_gate.py --platform linux/amd64 --docker-socket "$socket" \
-            --trivy "$RUNNER_TEMP/p11-tools/trivy" --out "$RUNNER_TEMP/p11-quality"
+            --trivy "$RUNNER_TEMP/p11-tools/trivy" --out "$work/p11-quality"

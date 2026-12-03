@@ -18,7 +18,11 @@ source, and saves an archive. The manifest distinguishes the SHA-256 of archive
 bytes from the Docker image ID, which is the SHA-256 of its embedded config.
 The manifest is not a registry manifest digest or a signature. A matching
 manifest and archive are integrity evidence, not proof of authenticity if
-someone can replace both files. Use local trusted artifacts only.
+someone can replace both files. Use local trusted artifacts only. Choose a
+canonical, operator-owned output path (this checkout’s ignored `artifacts/`
+or an explicitly selected private scratch directory). Paths with symlink
+components are refused; this is not a security guarantee against a local
+user concurrently replacing directories they can write.
 
 The gate checks that the saved archive, its embedded config, image platform and
 tag all match before reloading a private verified copy. It validates image

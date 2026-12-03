@@ -9,10 +9,10 @@ from pathlib import Path
 
 try:
     from .install_trivy import VERSION
-    from .release import metadata, verified_snapshot
+    from .release import canonical_local_path, metadata, verified_snapshot
 except ImportError:
     from install_trivy import VERSION
-    from release import metadata, verified_snapshot
+    from release import canonical_local_path, metadata, verified_snapshot
 
 MAX_DB_AGE = dt.timedelta(hours=48)
 DB_REPOSITORY = "ghcr.io/aquasecurity/trivy-db:2"
@@ -70,7 +70,8 @@ def scan(artifact, platform, scanner, evidence, environ):
     )
     if f"Version: {VERSION}" not in version.stdout.splitlines():
         raise ValueError(f"expected Trivy {VERSION}")
-    if evidence.exists() or evidence.is_symlink():
+    evidence = canonical_local_path(evidence)
+    if evidence.exists():
         raise ValueError("scan evidence must be written to a new file")
     with tempfile.TemporaryDirectory(prefix="p11-scan-") as work, verified_snapshot(artifact, platform) as (item, path):
         work = Path(work)

@@ -80,8 +80,20 @@ class Manifest:
         return item
 
 
+def canonical_local_path(path):
+    """Refuse symlink components; directory choices still require operator trust."""
+    path = path.absolute()
+    if ".." in path.parts:
+        raise ValueError("use a canonical artifact path without parent traversal")
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink():
+            raise ValueError("release paths must not follow symlink components")
+    return path
+
+
 @contextmanager
 def regular_file(path, limit):
+    path = canonical_local_path(path)
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
@@ -271,12 +283,13 @@ def source_revision(root):
 
 
 def build_release(docker, root, output, platform):
+    output = canonical_local_path(output)
+    if output.exists():
+        raise ValueError("release directory already exists; never overwrite an artifact")
     if docker.platform() != platform:
         raise ValueError("cross-platform packaging is not supported by this local gate")
     revision = source_revision(root)
     tag = build_tag(revision, platform)
-    if output.exists() or output.is_symlink():
-        raise ValueError("release directory already exists; never overwrite an artifact")
     output.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".package-") as staging:
         staging = Path(staging)
@@ -324,7 +337,7 @@ def main():
             docker = Docker(args.docker_socket)
             root = Path(__file__).resolve().parents[1]
             item = (
-                build_release(docker, root, args.artifact.resolve(), args.platform)
+                build_release(docker, root, args.artifact, args.platform)
                 if args.action == "build" else docker.load(args.artifact, args.platform)
             )
         print(json.dumps(asdict(item), sort_keys=True))

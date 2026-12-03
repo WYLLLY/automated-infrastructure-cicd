@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from lab import Deployment, clean_runtime_env
-from release import Docker, PLATFORMS, build_release, verify_archive
+from release import Docker, PLATFORMS, build_release, canonical_local_path, verify_archive
 from scanner import scan
 
 
@@ -23,7 +23,8 @@ def main():
     root = Path(__file__).resolve().parents[1]
     os.umask(0o077)
     try:
-        if args.out.exists() or args.out.is_symlink():
+        args.out = canonical_local_path(args.out)
+        if args.out.exists():
             raise ValueError("gate output must be new")
         subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"], cwd=root, check=True)
         docker = Docker(args.docker_socket)

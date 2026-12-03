@@ -38,7 +38,7 @@ class ReleaseContract(unittest.TestCase):
     def make_artifact(self, data, image):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         (self.root / "image.tar").write_bytes(data)
         self.manifest = {
             "schema": 1, "revision": REV, "platform": PLATFORM, "image_id": image, "tag": TAG,
@@ -103,3 +103,32 @@ class ReleaseContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             engine.load(self.root, PLATFORM)
         self.assertEqual(engine.calls, [])
+
+    def test_artifact_root_and_ancestors_must_not_follow_links(self):
+        # Resolve the fixture directory only to eliminate the macOS /var alias.
+        root = self.root.resolve()
+        link = root.parent / (root.name + "-alias")
+        link.symlink_to(root, target_is_directory=True)
+        self.addCleanup(link.unlink)
+        nested = root / "child"
+        nested.mkdir()
+        (nested / "manifest.json").write_bytes((root / "manifest.json").read_bytes())
+        (nested / "image.tar").write_bytes((root / "image.tar").read_bytes())
+        for path in (link, link / "child"):
+            with self.subTest(path=path.name), self.assertRaises(ValueError):
+                verify_archive(path, PLATFORM)
+
+    def test_dangling_output_link_is_rejected_before_touching_docker(self):
+        from scripts.release import build_release
+
+        class Uncontacted:
+            def platform(self):
+                raise AssertionError("reject the output path before contacting Docker")
+
+        root = self.root.resolve()
+        link = root / "uncreated-alias"
+        destination = root / "uncreated-destination"
+        link.symlink_to(destination, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            build_release(Uncontacted(), root, link, PLATFORM)
+        self.assertFalse(destination.exists())
