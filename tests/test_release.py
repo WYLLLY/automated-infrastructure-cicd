@@ -167,3 +167,21 @@ class ReleaseContract(unittest.TestCase):
         self.write_manifest()
         with self.assertRaises(ValueError):
             verify_archive(self.root, PLATFORM)
+
+    def test_scanned_descriptor_cannot_be_substituted_before_load(self):
+        from dataclasses import replace
+        from scripts.release import Docker
+
+        class Uncontacted(Docker):
+            def __init__(self):
+                pass
+
+            def platform(self):
+                return PLATFORM
+
+            def call(self, *args, **kwargs):
+                raise AssertionError("different release must not reach Docker")
+
+        item = verify_archive(self.root, PLATFORM)
+        with self.assertRaises(ValueError):
+            Uncontacted().load(self.root, PLATFORM, expected=replace(item, archive_sha256="b" * 64))

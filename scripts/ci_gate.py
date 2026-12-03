@@ -48,10 +48,10 @@ def main():
         if verify_archive(artifact, args.platform) != item:
             raise ValueError("artifact descriptor changed before scan")
         scan(artifact, args.platform, str(args.trivy.resolve()), args.out / "scan-summary.json",
-             clean_runtime_env(os.environ))
+             clean_runtime_env(os.environ), expected=item)
         # Confirm actual archive reload, not merely an already present tag.
         docker.call("image", "rm", item.tag)
-        loaded = docker.load(artifact, args.platform)
+        loaded = docker.load(artifact, args.platform, expected=item)
         if loaded != item:
             raise ValueError("the loaded artifact changed since the gate began")
         name = f"p11-ci-smoke-{uuid4().hex}"

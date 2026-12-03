@@ -64,7 +64,7 @@ def evaluate(raw, image_id):
         raise ValueError("Trivy report did not prove OS and dependency coverage for the exact image") from error
 
 
-def scan(artifact, platform, scanner, evidence, environ):
+def scan(artifact, platform, scanner, evidence, environ, *, expected):
     version = subprocess.run(
         [scanner, "--version"], env=environ, capture_output=True, text=True, check=True, timeout=30,
     )
@@ -74,6 +74,8 @@ def scan(artifact, platform, scanner, evidence, environ):
     if evidence.exists():
         raise ValueError("scan evidence must be written to a new file")
     with tempfile.TemporaryDirectory(prefix="p11-scan-") as work, verified_snapshot(artifact, platform) as (item, path):
+        if item != expected:
+            raise ValueError("the verified archive differs from the expected scan candidate")
         work = Path(work)
         cache = work / "cache"
         raw = work / "findings.json"

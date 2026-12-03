@@ -299,10 +299,12 @@ class Docker:
         item = metadata(self.call("image", "inspect", tag, capture_output=True).stdout)[0]
         return item["Id"], f"{item['Os']}/{item['Architecture']}"
 
-    def load(self, artifact, platform):
+    def load(self, artifact, platform, *, expected=None):
         if self.platform() != platform:
             raise ValueError("dedicated daemon does not match the target architecture")
         with verified_snapshot(artifact, platform) as (item, path):
+            if expected is not None and item != expected:
+                raise ValueError("the verified archive differs from the expected release")
             self.call("load", "--platform", platform, "--input", str(path))
         if self.image_identity(item.tag) != (item.image_id, platform):
             raise ValueError("daemon loaded a different image identity")
@@ -333,7 +335,10 @@ def build_release(docker, root, output, platform):
         context.mkdir()
         recipe = "infra/images/runtime.Dockerfile"
         tar = subprocess.check_output(["git", "archive", revision, "app", recipe], cwd=root)
-        subprocess.run(["tar", "-xf", "-", "-C", str(context)], input=tar, check=True)
+        # The staging parent remains owner-only. Only versioned build files
+        # get their normal read/traverse modes so the image's lab user can read them.
+        subprocess.run(["tar", "-xf", "-", "-C", str(context)],
+                       input=tar, umask=0o022, check=True)
         dockerfile = context / "app" / "project11-runtime.Dockerfile"
         shutil.copyfile(context / recipe, dockerfile)
         docker.call("build", "--platform", platform, "--file", str(dockerfile),
