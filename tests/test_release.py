@@ -5,6 +5,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.release import Manifest, build_tag, verify_archive
 
@@ -31,6 +32,18 @@ def archive_bytes(platform=PLATFORM, tags=(TAG,)):
 
 
 class ReleaseContract(unittest.TestCase):
+    def test_build_only_uses_fixed_single_manifest_export(self):
+        from scripts.release import Docker
+
+        with patch("scripts.release.local_socket", return_value="unix:///synthetic.sock"), \
+                patch("scripts.release.os.environ", {"BUILDX_NO_DEFAULT_ATTESTATIONS": "false"}), \
+                patch("scripts.release.subprocess.run") as run:
+            docker = Docker("unix:///synthetic.sock")
+            docker.call("build")
+            self.assertEqual(run.call_args.kwargs["env"]["BUILDX_NO_DEFAULT_ATTESTATIONS"], "1")
+            docker.call("save")
+            self.assertNotIn("BUILDX_NO_DEFAULT_ATTESTATIONS", run.call_args.kwargs["env"])
+
     def setUp(self):
         data, image = archive_bytes()
         self.make_artifact(data, image)

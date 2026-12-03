@@ -283,7 +283,12 @@ class Docker:
 
     def call(self, *args, **kwargs):
         kwargs.setdefault("check", True)
-        return subprocess.run(["docker", "--host", self.host, *args], env=self.env, **kwargs)
+        # Buildx defaults may wrap the app manifest in an attestation index.
+        # This lab exports and verifies a single app manifest, never the index.
+        env = self.env
+        if args[:1] == ("build",):
+            env = {**env, "BUILDX_NO_DEFAULT_ATTESTATIONS": "1"}
+        return subprocess.run(["docker", "--host", self.host, *args], env=env, **kwargs)
 
     def platform(self):
         parts = self.call(
