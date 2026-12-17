@@ -1,9 +1,12 @@
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from scripts.backup import DeploymentFailure, line
 from scripts.backup_archive import validate_dump, verify_counts
 
 
@@ -37,3 +40,20 @@ class BackupContract(unittest.TestCase):
         state["invariants"]["reservations_match"] = False
         with self.assertRaisesRegex(ValueError, "invariants"):
             verify_counts(state)
+
+
+    def test_partial_database_evidence_respects_the_read_deadline(self):
+        child = (
+            "import sys, time; "
+            "sys.stdout.write('partial'); sys.stdout.flush(); "
+            "sys.stdin.readline(); time.sleep(0.65); print(' trailer', flush=True)"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", child], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as process:
+            try:
+                with self.assertRaisesRegex(DeploymentFailure, "timed out"):
+                    line(process, b"SELECT synthetic;\n", timeout=0.25)
+            finally:
+                if process.poll() is None:
+                    process.terminate()

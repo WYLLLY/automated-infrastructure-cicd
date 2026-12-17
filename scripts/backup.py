@@ -41,15 +41,25 @@ def utc_now():
     return dt.datetime.now(dt.timezone.utc)
 
 
-def line(process, statement):
+def line(process, statement, *, timeout=12):
     process.stdin.write(statement)
     process.stdin.flush()
-    if not select.select([process.stdout], [], [], 12)[0]:
-        raise DeploymentFailure("database evidence read timed out")
-    reply = process.stdout.readline(32769)
-    if not reply or len(reply) > 32768:
-        raise DeploymentFailure("database did not return bounded evidence")
-    return reply.rstrip(b"\n")
+    deadline = time.monotonic() + timeout
+    reply = bytearray()
+    while len(reply) < 32768:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+            raise DeploymentFailure("database evidence read timed out")
+        chunk = os.read(process.stdout.fileno(), min(4096, 32768 - len(reply)))
+        if not chunk:
+            break
+        reply.extend(chunk)
+        if b"\n" in chunk:
+            payload, _, trailing = reply.partition(b"\n")
+            if payload and not trailing:
+                return bytes(payload)
+            break
+    raise DeploymentFailure("database did not return bounded evidence")
 
 
 @contextmanager
@@ -61,6 +71,10 @@ def session(docker, db_id):
     try:
         # Keep the exported snapshot transaction open through pg_dump.
         yield process
+    except DeploymentFailure:
+        if process.poll() is None:
+            process.terminate()
+        raise
     finally:
         process.stdin.close()
         process.stdout.close()
