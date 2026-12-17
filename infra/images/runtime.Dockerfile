@@ -4,10 +4,9 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/src \
     PATH="/app/.venv/bin:$PATH"
 
-# Keep the owner-authorized upstream source untouched. Patch the M2 release
-# runtime's Debian package in response to the vulnerability gate.
+# Refresh security packages on the pinned Debian release before the image gate.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libzstd1=1.5.7+dfsg-1+deb13u1 \
+    && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir "uv==${UV_VERSION}"
 COPY pyproject.toml uv.lock ./
